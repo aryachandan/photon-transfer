@@ -1,0 +1,1155 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1, user-scalable=no">
+<title>Photon v5.2 &mdash; Diagnostic Build</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;600;700&family=IBM+Plex+Sans:wght@400;500&family=IBM+Plex+Mono:wght@400;500&display=swap" rel="stylesheet">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/zxing-wasm@3.1.2/dist/iife/reader/index.js"></script>
+<style>
+  :root{
+    --ink:#000000;
+    --panel:#111111;
+    --panel-2:#080808;
+    --beam:#00FF00;
+    --beam-dim:#008800;
+    --signal:#FFFF00;
+    --paper:#FFFFFF;
+    --muted:#888888;
+    --line:#222222;
+    --error:#FF0000;
+    --success:#00FF00;
+    --warning:#FFFF00;
+  }
+  *{box-sizing:border-box;}
+  html,body{margin:0;padding:0;background:var(--ink);color:var(--paper);overflow-x:hidden;}
+  body{
+    font-family:'IBM Plex Sans',sans-serif;
+    min-height:100vh;
+    display:flex;
+    flex-direction:column;
+    align-items:center;
+    padding:20px 16px 60px;
+  }
+  h1,h2,h3{font-family:'Space Grotesk',sans-serif;margin:0;letter-spacing:-0.01em;}
+  .mono{font-family:'IBM Plex Mono',monospace;}
+  .wrap{width:100%;max-width:520px;}
+
+  /* header */
+  header{display:flex;align-items:baseline;justify-content:space-between;margin-bottom:6px;}
+  header h1{font-size:22px;font-weight:700;color:var(--paper);}
+  header h1 span{color:var(--beam);}
+  header h1 .verbadge{
+    font-size:11px;color:var(--ink);background:var(--signal);
+    border-radius:5px;padding:2px 6px;vertical-align:middle;margin-left:6px;
+    font-weight:700;letter-spacing:.04em;
+  }
+  header .tagline{font-size:11px;color:var(--muted);text-transform:uppercase;letter-spacing:.08em;margin-top:2px;margin-bottom:6px;}
+
+  /* TX/RX switch */
+  .switch{
+    display:flex;
+    background:var(--panel);
+    border:1px solid var(--line);
+    border-radius:10px;
+    padding:4px;
+    margin-bottom:22px;
+    position:relative;
+  }
+  .switch button{
+    flex:1;
+    background:transparent;
+    border:none;
+    color:var(--muted);
+    font-family:'Space Grotesk',sans-serif;
+    font-weight:600;
+    font-size:13px;
+    letter-spacing:.12em;
+    padding:10px 0;
+    border-radius:7px;
+    cursor:pointer;
+    z-index:1;
+    transition:color .2s ease;
+  }
+  .switch button.active{color:var(--ink);}
+  .switch .thumb{
+    position:absolute;
+    top:4px;bottom:4px;left:4px;
+    width:calc(50% - 4px);
+    background:var(--beam);
+    border-radius:7px;
+    transition:transform .25s cubic-bezier(.4,0,.2,1);
+  }
+  .switch.rx .thumb{transform:translateX(100%);}
+
+  .panel{
+    background:var(--panel);
+    border:1px solid var(--line);
+    border-radius:14px;
+    padding:18px;
+    margin-bottom:14px;
+    position:relative;
+  }
+  .panel-label{font-size:10px;color:var(--muted);text-transform:uppercase;letter-spacing:.1em;margin-bottom:10px;}
+
+  /* drop zone */
+  .drop{
+    border:1px dashed var(--line);
+    border-radius:12px;
+    padding:28px 16px;
+    text-align:center;
+    cursor:pointer;
+    color:var(--muted);
+    font-size:13px;
+  }
+  .drop:hover{border-color:var(--beam-dim);}
+  .drop strong{color:var(--paper);display:block;font-family:'Space Grotesk',sans-serif;font-size:15px;margin-bottom:4px;}
+
+  /* qr stage */
+  .stage{
+    position:relative;
+    width:100%;
+    aspect-ratio:1/1;
+    background:#000;
+    border-radius:12px;
+    display:flex;
+    align-items:center;
+    justify-content:center;
+    overflow:hidden;
+  }
+  #qrhost{
+    width:100%;
+    height:100%;
+    display:flex;
+    align-items:center;
+    justify-content:center;
+    background: #FFF; /* High contrast background */
+  }
+  #qrhost img, #qrhost canvas{
+    width:100% !important;height:100% !important;
+    image-rendering:pixelated;
+  }
+  .stage .idle-msg{color:var(--muted);font-size:13px;position:absolute;text-align:center;padding:20px;}
+  .guard-overlay{position:absolute;inset:0;background:#000;display:none;z-index:2;}
+  .guard-overlay.show{display:block;}
+
+  video#cam{
+    width:100%;height:100%;object-fit:cover;
+  }
+  canvas#overlay{
+    position:absolute;top:0;left:0;width:100%;height:100%;
+    pointer-events:none;
+  }
+
+  /* Guidance */
+  #guidance{
+    position:absolute;
+    top:10px;
+    left:50%;
+    transform:translateX(-50%);
+    background:rgba(0,0,0,0.9);
+    padding:8px 16px;
+    border-radius:20px;
+    font-size:13px;
+    font-weight:700;
+    z-index:10;
+    white-space:nowrap;
+    display:none;
+    box-shadow: 0 4px 12px rgba(0,0,0,0.5);
+  }
+  #guidance.green{color:var(--success);border:1px solid var(--success);}
+  #guidance.yellow{color:var(--warning);border:1px solid var(--warning);}
+  #guidance.red{color:var(--error);border:1px solid var(--error);}
+
+  /* controls */
+  .row{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-top:14px;}
+  .row label{font-size:12px;color:var(--muted);white-space:nowrap;}
+  .row input[type=range]{flex:1;accent-color:var(--beam);}
+  .row .val{font-size:12px;width:64px;text-align:right;color:var(--paper);}
+
+  .stats{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:14px;}
+  .stat{background:var(--panel-2);border:1px solid var(--line);border-radius:10px;padding:10px 12px;}
+  .stat .num{font-family:'IBM Plex Mono',monospace;font-size:18px;color:var(--beam);}
+  .stat .lbl{font-size:10px;color:var(--muted);text-transform:uppercase;letter-spacing:.08em;margin-top:2px;}
+
+  /* Debug Panel */
+  .debug-panel{
+    background:var(--panel-2);
+    border:1px solid var(--line);
+    border-radius:10px;
+    padding:10px;
+    margin-top:14px;
+    font-size:10px;
+    display:grid;
+    grid-template-columns: 1fr 1fr 1fr;
+    gap:5px;
+  }
+  .debug-item{color:var(--muted);}
+  .debug-item span{color:var(--paper);font-family:'IBM Plex Mono',monospace;}
+
+  /* Visual Debugger */
+  .visual-debug{
+    width: 160px;
+    height: 160px;
+    background: #000;
+    border: 1px solid var(--line);
+    margin-top: 10px;
+    border-radius: 8px;
+    overflow: hidden;
+    position: relative;
+  }
+  .visual-debug canvas { width: 100%; height: 100%; image-rendering: pixelated; }
+  .visual-debug-label { font-size: 9px; color: var(--muted); margin-bottom: 4px; }
+
+  /* reception grid */
+  .gridwrap{margin-top:14px;background:var(--panel-2);border:1px solid var(--line);border-radius:10px;padding:10px;}
+  #recvgrid{width:100%;display:block;image-rendering:pixelated;}
+
+  button.action{
+    width:100%;
+    background:var(--beam);
+    color:var(--ink);
+    border:none;
+    border-radius:10px;
+    font-family:'Space Grotesk',sans-serif;
+    font-weight:600;
+    font-size:14px;
+    padding:13px;
+    cursor:pointer;
+    margin-top:14px;
+  }
+  button.action:disabled{background:var(--line);color:var(--muted);cursor:not-allowed;}
+  
+  .note{font-size:11px;color:var(--muted);line-height:1.5;margin-top:10px;}
+  .session-id{font-size:11px;color:var(--muted);}
+  .session-id b{color:var(--signal);}
+
+  a.download-link{
+    display:block;text-align:center;
+    background:var(--signal);color:var(--ink);
+    font-family:'Space Grotesk',sans-serif;font-weight:600;
+    border-radius:10px;padding:13px;text-decoration:none;margin-top:14px;
+  }
+
+  input[type=file]{display:none;}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1>Photon<span>·</span>transfer <span class="verbadge">v5.2</span></h1>
+  </header>
+  <div class="tagline">The Nuclear Option &middot; Max Reliability</div>
+
+  <div class="switch" id="modeSwitch">
+    <div class="thumb"></div>
+    <button id="btnTx" class="active">TX &middot; SEND</button>
+    <button id="btnRx">RX &middot; RECEIVE</button>
+  </div>
+
+  <!-- SEND PANEL -->
+  <div id="txView">
+    <div class="panel">
+      <div class="panel-label">01 &middot; source file</div>
+      <div class="drop" id="dropZone">
+        <strong id="dropTitle">Choose a file to broadcast</strong>
+        <span id="dropSub">tap to browse, or drag one in</span>
+      </div>
+      <input type="file" id="fileInput">
+    </div>
+
+    <div class="panel">
+      <div class="panel-label">02 &middot; light (Ultra-Low Density)</div>
+      <div class="stage" id="txStage">
+        <div id="qrhost"></div>
+        <div id="guardOverlay" class="guard-overlay"></div>
+        <div class="idle-msg" id="txIdle">waiting for a file&hellip;</div>
+      </div>
+      <div class="session-id" id="txSession" style="margin-top:10px;"></div>
+
+      <div class="row">
+        <label>dot size (density)</label>
+        <input type="range" id="blockSize" min="10" max="100" step="5" value="30">
+        <span class="val" id="blockSizeVal">30 B</span>
+      </div>
+      <div class="row">
+        <label>frame speed</label>
+        <input type="range" id="frameInterval" min="200" max="1500" step="50" value="600">
+        <span class="val" id="frameIntervalVal">600 ms</span>
+      </div>
+
+      <div class="stats">
+        <div class="stat"><div class="num mono" id="statFrames">0</div><div class="lbl">frames emitted</div></div>
+        <div class="stat"><div class="num mono" id="statK">&mdash;</div><div class="lbl">blocks (k)</div></div>
+        <div class="stat"><div class="num mono" id="statRate">&mdash;</div><div class="lbl">est. rate</div></div>
+        <div class="stat"><div class="num mono" id="statOverhead">&mdash;</div><div class="lbl">overhead</div></div>
+      </div>
+
+      <button class="action" id="txToggle" disabled>Start broadcasting</button>
+      <div class="note">v5.1: Using **Version 1-3 QR codes** with massive dots. Receiver now uses sharpening instead of blur, a high-res AI view, center-zoom crop, and periodic autofocus.</div>
+    </div>
+  </div>
+
+  <!-- RECEIVE PANEL -->
+  <div id="rxView" style="display:none;">
+    <div class="panel">
+      <div class="panel-label">optical receiver (v5.0)</div>
+      <div class="stage" id="rxStage">
+        <div id="guidance">Hold steady</div>
+        <video id="cam" autoplay playsinline muted></video>
+        <canvas id="overlay"></canvas>
+        <div class="idle-msg" id="rxIdle">camera is off</div>
+      </div>
+      
+      <div class="row">
+        <label>camera exposure</label>
+        <input type="range" id="expSlider" min="-2" max="2" step="0.1" value="0">
+        <span class="val" id="expVal">0.0</span>
+      </div>
+
+      <div class="row" id="zoomRow" style="display:none;">
+        <label>camera zoom</label>
+        <input type="range" id="zoomSlider" min="1" max="1" step="0.1" value="1">
+        <span class="val" id="zoomVal">1.0x</span>
+      </div>
+
+      <div class="row">
+        <label>center zoom (crop)</label>
+        <input type="range" id="cropSlider" min="40" max="100" step="5" value="70">
+        <span class="val" id="cropVal">70%</span>
+      </div>
+
+      <div class="debug-panel" id="capsPanel" style="grid-template-columns: 1fr 1fr;">
+        <div class="debug-item">Focus modes: <span id="capFocus">&mdash;</span></div>
+        <div class="debug-item">Focus dist: <span id="capFocusDist">&mdash;</span></div>
+        <div class="debug-item">Zoom range: <span id="capZoom">&mdash;</span></div>
+        <div class="debug-item">Exposure: <span id="capExposure">&mdash;</span></div>
+      </div>
+      <button class="action" id="refocusBtn" style="display:none;background:var(--panel-2);color:var(--paper);border:1px solid var(--line);">Refocus now</button>
+
+      <div style="display: flex; gap: 15px; align-items: flex-end;">
+        <div>
+          <div class="visual-debug-label">AI VIEW (PROCESSED)</div>
+          <div class="visual-debug">
+            <canvas id="dbgCanvas"></canvas>
+          </div>
+        </div>
+        <div class="gridwrap" style="flex: 1; margin-top: 0;">
+          <canvas id="recvgrid" height="120"></canvas>
+        </div>
+      </div>
+
+      <div class="stats">
+        <div class="stat"><div class="num mono" id="rxKnown">0</div><div class="lbl">recovered</div></div>
+        <div class="stat"><div class="num mono" id="rxK">&mdash;</div><div class="lbl">total</div></div>
+        <div class="stat"><div class="num mono" id="rxFrames">0</div><div class="lbl">frames</div></div>
+        <div class="stat"><div class="num mono" id="rxRate">&mdash;</div><div class="lbl">rate</div></div>
+      </div>
+
+      <div class="debug-panel">
+        <div class="debug-item">FPS: <span id="dbgFps">0</span></div>
+        <div class="debug-item">Engine: <span id="dbgEngine">ZXing-WASM</span></div>
+        <div class="debug-item">Success: <span id="dbgSuccessRate">0%</span></div>
+        <div class="debug-item">QR Size: <span id="dbgQrSize">0%</span></div>
+        <div class="debug-item">Light: <span id="dbgLight">0</span></div>
+        <div class="debug-item">Lag: <span id="dbgLag">0ms</span></div>
+      </div>
+
+      <button class="action" id="rxToggle">Start camera</button>
+      <div id="rxDownload"></div>
+      <div class="session-id" id="rxSession" style="margin-top:10px;">no session detected</div>
+    </div>
+  </div>
+</div>
+
+<script>
+/**
+ * Photon Transfer v5.0 - The Nuclear Option
+ * Focus: Massive dots, Visual Debugging, Manual Exposure
+ */
+
+/* ============================================================
+   FOUNTAIN CODE CORE
+   ============================================================ */
+const mulberry32 = seed => {
+  return () => {
+    seed |= 0; seed = (seed + 0x6D2B79F5) | 0;
+    let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+};
+
+const buildDegreeCDF = K => {
+  const c = 0.1, delta = 0.05;
+  const S = Math.max(1, c * Math.log(K/delta) * Math.sqrt(K));
+  const rho = new Float64Array(K+1);
+  rho[1] = 1/K;
+  for(let d=2; d<=K; d++) rho[d] = 1/(d*(d-1));
+  const tau = new Float64Array(K+1);
+  const thresh = Math.max(1, Math.min(K, Math.round(K/S)));
+  for(let d=1; d<thresh; d++) tau[d] = S/(K*d);
+  tau[thresh] += (S*Math.log(S/delta))/K;
+  const mu = new Float64Array(K+1);
+  let Z=0;
+  for(let d=1; d<=K; d++){ mu[d]=rho[d]+tau[d]; Z+=mu[d]; }
+  const cdf = new Float64Array(K+1);
+  let acc=0;
+  for(let d=1; d<=K; d++){ acc += mu[d]/Z; cdf[d]=acc; }
+  return cdf;
+};
+
+const sampleDegree = (cdf, rand) => {
+  const r = rand();
+  let lo=1, hi=cdf.length-1;
+  while(lo<hi){ const mid=(lo+hi)>>1; if(cdf[mid] < r) lo=mid+1; else hi=mid; }
+  return lo;
+};
+
+const sampleIndices = (K, d, rand) => {
+  if(d>=K) return Array.from({length:K},(_,i)=>i);
+  const idx = new Set();
+  while(idx.size < d) idx.add(Math.floor(rand()*K));
+  return [...idx];
+};
+
+const xorInto = (dst, src) => { for(let i=0;i<dst.length;i++) dst[i]^=src[i]; };
+
+const makeFrameData = (blocks, K, seed, cdf, blockSize) => {
+  const rand = mulberry32(seed);
+  const degree = sampleDegree(cdf, rand);
+  const indices = sampleIndices(K, degree, rand);
+  const data = new Uint8Array(blockSize);
+  for(const i of indices) xorInto(data, blocks[i]);
+  return data;
+};
+
+const newDecoderState = K => ({ blocks:new Array(K).fill(null), known:0, pending:[], seenSeeds:new Set() });
+
+const ingestFrame = (state, K, cdf, seed, data) => {
+  if(state.seenSeeds.has(seed)) return false;
+  state.seenSeeds.add(seed);
+  const rand = mulberry32(seed);
+  const degree = sampleDegree(cdf, rand);
+  const indices = sampleIndices(K, degree, rand);
+  let idxSet = new Set(indices);
+  let d = data.slice();
+  for(const i of [...idxSet]){
+    if(state.blocks[i]){ xorInto(d, state.blocks[i]); idxSet.delete(i); }
+  }
+  let gained = false;
+  if(idxSet.size === 0) return false;
+  if(idxSet.size === 1){
+    const only = [...idxSet][0];
+    if(!state.blocks[only]){
+      state.blocks[only]=d; state.known++; gained=true;
+      const queue=[only];
+      while(queue.length){
+        const b = queue.pop();
+        const stillPending=[];
+        for(const eq of state.pending){
+          if(eq.idx.has(b)){
+            xorInto(eq.data, state.blocks[b]);
+            eq.idx.delete(b);
+            if(eq.idx.size===0) continue;
+            if(eq.idx.size===1){ queue.push([...eq.idx][0]); }
+            else stillPending.push(eq);
+          } else stillPending.push(eq);
+        }
+        state.pending=stillPending;
+      }
+    }
+  } else {
+    state.pending.push({idx:idxSet, data:d});
+  }
+  return gained;
+};
+
+/* ============================================================
+   PACKING & UTILS
+   ============================================================ */
+const packFrame = (session, n, blockSize, seed, payload) => {
+  const buf = new Uint8Array(4 + 4 + 2 + 4 + payload.length);
+  const dv = new DataView(buf.buffer);
+  dv.setUint32(0, session);
+  dv.setUint32(4, n);
+  dv.setUint16(8, blockSize);
+  dv.setUint32(10, seed);
+  buf.set(payload, 14);
+  return buf;
+};
+
+const unpackFrame = buf => {
+  if(buf.length < 14) return null;
+  const dv = new DataView(buf.buffer);
+  const session = dv.getUint32(0);
+  const n = dv.getUint32(4);
+  const blockSize = dv.getUint16(8);
+  const seed = dv.getUint32(10);
+  const payload = buf.subarray(14);
+  return { session, n, blockSize, seed, payload };
+};
+
+const bytesToBase64 = bytes => btoa(String.fromCharCode(...bytes));
+const base64ToBytes = str => Uint8Array.from(atob(str), c => c.charCodeAt(0));
+
+/* ============================================================
+   WORKER SOURCE (v5.0: Enhanced Visual Debugging)
+   ============================================================ */
+const workerSource = `
+  importScripts('https://cdn.jsdelivr.net/npm/zxing-wasm@3.1.2/dist/iife/reader/index.js');
+
+  // v5.1: 3x3 unsharp-mask style sharpening kernel applied in-place on
+  // grayscale image data. Replaces the old blur() filter, which was
+  // the main reason the AI view (and the decoder input) looked mushy.
+  function sharpenGray(imageData, w, h, amount) {
+    const src = imageData.data;
+    const out = new Uint8ClampedArray(src.length);
+    // kernel: center weight rises with 'amount' to control sharpen strength
+    const k = amount; // e.g. 0.6 - 1.0
+    const c = 1 + 4 * k;
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        const i = (y * w + x) * 4;
+        if (x === 0 || y === 0 || x === w - 1 || y === h - 1) {
+          out[i] = out[i+1] = out[i+2] = src[i];
+          out[i+3] = 255;
+          continue;
+        }
+        const up    = src[i - w * 4];
+        const down  = src[i + w * 4];
+        const left  = src[i - 4];
+        const right = src[i + 4];
+        const center = src[i];
+        let v = center * c - k * (up + down + left + right);
+        v = v < 0 ? 0 : (v > 255 ? 255 : v);
+        out[i] = out[i+1] = out[i+2] = v;
+        out[i+3] = 255;
+      }
+    }
+    src.set(out);
+    return imageData;
+  }
+
+  self.onmessage = async (e) => {
+    const { id, bitmap, w, h, sentAt } = e.data;
+    const canvas = new OffscreenCanvas(w, h);
+    const ctx = canvas.getContext('2d');
+
+    // v5.1: grayscale + contrast only, NO blur (blur was destroying detail).
+    // Cropping to the center (zoom) already happened when the bitmap was
+    // created in the main thread, so we just draw it as-is here.
+    ctx.filter = 'grayscale(1) contrast(1.6)';
+    ctx.drawImage(bitmap, 0, 0);
+    let imageData = ctx.getImageData(0, 0, w, h);
+    imageData = sharpenGray(imageData, w, h, 0.8);
+    ctx.putImageData(imageData, 0, 0);
+
+    // Visual Debugging: Transfer back a HIGH-RES preview of exactly what the
+    // decoder sees (sharpened + cropped), so it's actually possible to judge focus.
+    const debugCanvas = new OffscreenCanvas(256, 256);
+    const dctx = debugCanvas.getContext('2d');
+    dctx.imageSmoothingEnabled = true;
+    dctx.drawImage(canvas, 0, 0, 256, 256);
+    const debugBitmap = debugCanvas.transferToImageBitmap();
+
+    try {
+      const results = await ZXingWASM.readBarcodes(imageData, {
+        tryHarder: true,
+        formats: ["QRCode"],
+        maxNumberOfSymbols: 1
+      });
+
+      if (results && results.length > 0) {
+        const res = results[0];
+        self.postMessage({ 
+          id, 
+          data: res.text, 
+          location: res.position,
+          debugBitmap,
+          sentAt 
+        }, [debugBitmap]);
+      } else {
+        self.postMessage({ id, data: null, debugBitmap, sentAt }, [debugBitmap]);
+      }
+    } catch (err) {
+      self.postMessage({ id, data: null, debugBitmap, error: err.message, sentAt }, [debugBitmap]);
+    }
+    bitmap.close();
+  };
+`;
+
+const workerBlob = new Blob([workerSource], { type: 'application/javascript' });
+const workerUrl = URL.createObjectURL(workerBlob);
+
+/* ============================================================
+   UI & STATE
+   ============================================================ */
+const btnTx = document.getElementById('btnTx');
+const btnRx = document.getElementById('btnRx');
+const txView = document.getElementById('txView');
+const rxView = document.getElementById('rxView');
+const modeSwitch = document.getElementById('modeSwitch');
+
+btnTx.onclick = () => {
+  txView.style.display='block'; rxView.style.display='none';
+  btnTx.classList.add('active'); btnRx.classList.remove('active');
+  modeSwitch.classList.remove('rx');
+  stopCamera();
+};
+btnRx.onclick = () => {
+  txView.style.display='none'; rxView.style.display='block';
+  btnRx.classList.add('active'); btnTx.classList.remove('active');
+  modeSwitch.classList.add('rx');
+  stopBroadcast();
+};
+
+const dropZone = document.getElementById('dropZone');
+const fileInput = document.getElementById('fileInput');
+const dropTitle = document.getElementById('dropTitle');
+const dropSub = document.getElementById('dropSub');
+const txToggle = document.getElementById('txToggle');
+const blockSizeSlider = document.getElementById('blockSize');
+const blockSizeVal = document.getElementById('blockSizeVal');
+const frameIntervalSlider = document.getElementById('frameInterval');
+const frameIntervalVal = document.getElementById('frameIntervalVal');
+const txSessionEl = document.getElementById('txSession');
+const statFrames = document.getElementById('statFrames');
+const statK = document.getElementById('statK');
+const statRate = document.getElementById('statRate');
+const statOverhead = document.getElementById('statOverhead');
+const txIdle = document.getElementById('txIdle');
+
+let txState = null;
+let txTimer = null;
+let txSeedCounter = 0;
+let txFrameCount = 0;
+let txStartTime = 0;
+let qrcodeInstance = null;
+
+dropZone.onclick = () => fileInput.click();
+fileInput.onchange = () => handleFile(fileInput.files[0]);
+dropZone.ondragover = e => { e.preventDefault(); dropZone.style.borderColor='var(--beam)'; };
+dropZone.ondragleave = () => { dropZone.style.borderColor='var(--line)'; };
+dropZone.ondrop = e => { e.preventDefault(); dropZone.style.borderColor='var(--line)'; handleFile(e.dataTransfer.files[0]); };
+
+blockSizeSlider.oninput = () => {
+  blockSizeVal.textContent = blockSizeSlider.value + ' B';
+  prepareEncoding();
+};
+frameIntervalSlider.oninput = () => {
+  frameIntervalVal.textContent = frameIntervalSlider.value + ' ms';
+};
+
+async function handleFile(file){
+  if(!file) return;
+  txIdle.style.display = 'none';
+  dropTitle.textContent = file.name;
+  dropSub.textContent = (file.size/1024).toFixed(1) + ' KB · ' + (file.type || 'application/octet-stream');
+  txToggle.disabled = false;
+  await prepareEncoding(file);
+}
+
+async function prepareEncoding(file = null){
+  const targetFile = file || fileInput.files[0];
+  if(!targetFile) return;
+  stopBroadcast();
+  
+  const nameBytes = new TextEncoder().encode(targetFile.name);
+  const typeBytes = new TextEncoder().encode(targetFile.type || 'application/octet-stream');
+  const content = new Uint8Array(await targetFile.arrayBuffer());
+
+  const metaHeader = new Uint8Array(2 + nameBytes.length + 2 + typeBytes.length);
+  const dv = new DataView(metaHeader.buffer);
+  dv.setUint16(0, nameBytes.length);
+  metaHeader.set(nameBytes, 2);
+  dv.setUint16(2 + nameBytes.length, typeBytes.length);
+  metaHeader.set(typeBytes, 2 + nameBytes.length + 2);
+
+  const full = new Uint8Array(metaHeader.length + content.length);
+  full.set(metaHeader, 0);
+  full.set(content, metaHeader.length);
+
+  const blockSize = parseInt(blockSizeSlider.value, 10);
+  const K = Math.ceil(full.length / blockSize);
+  const blocks = [];
+  for(let i=0;i<K;i++){
+    const b = new Uint8Array(blockSize);
+    const start = i*blockSize;
+    const len = Math.min(blockSize, full.length - start);
+    b.set(full.subarray(start, start+len));
+    blocks.push(b);
+  }
+  const cdf = buildDegreeCDF(K);
+  const session = (Math.random()*0xFFFFFFFF) >>> 0;
+
+  txState = { blocks, K, n: full.length, session, blockSize, cdf };
+  txSeedCounter = 0;
+  txFrameCount = 0;
+  statK.textContent = K;
+  statFrames.textContent = '0';
+  statOverhead.textContent = '0%';
+  txSessionEl.innerHTML = 'session <b>' + session.toString(16).padStart(8,'0') + '</b>';
+}
+
+function emitNextFrame(){
+  if(!txState) return;
+  const seed = txSeedCounter++;
+  const payload = makeFrameData(txState.blocks, txState.K, seed, txState.cdf, txState.blockSize);
+  const buf = packFrame(txState.session, txState.n, txState.blockSize, seed, payload);
+  const b64 = bytesToBase64(buf);
+
+  if(!qrcodeInstance){
+    document.getElementById('qrhost').innerHTML = '';
+    qrcodeInstance = new QRCode(document.getElementById('qrhost'), {
+      text: b64, width: 800, height: 800,
+      colorDark:'#000000', colorLight:'#ffffff',
+      correctLevel: QRCode.CorrectLevel.H
+    });
+  } else {
+    qrcodeInstance.clear();
+    qrcodeInstance.makeCode(b64);
+  }
+
+  txFrameCount++;
+  statFrames.textContent = txFrameCount;
+  const overhead = ((txFrameCount / txState.K) - 1) * 100;
+  statOverhead.textContent = (overhead>0? '+':'') + overhead.toFixed(0) + '%';
+  const elapsed = (Date.now() - txStartTime) / 1000;
+  if(elapsed > 0.5){
+    const bytesSent = txFrameCount * txState.blockSize;
+    const kbps = (bytesSent/1024) / elapsed;
+    statRate.textContent = kbps.toFixed(0) + ' KB/s';
+  }
+}
+
+const guardOverlay = document.getElementById('guardOverlay');
+function txCycle(){
+  if(!txState) return;
+  guardOverlay.classList.remove('show');
+  emitNextFrame();
+  const dispMs = parseInt(frameIntervalSlider.value, 10);
+  const guardMs = 40;
+  txTimer = setTimeout(()=>{
+    guardOverlay.classList.add('show');
+    txTimer = setTimeout(txCycle, guardMs);
+  }, dispMs - guardMs);
+}
+
+txToggle.onclick = () => {
+  if(txTimer){
+    stopBroadcast();
+  } else {
+    if(!txState) return;
+    txStartTime = Date.now();
+    txCycle();
+    txToggle.textContent = 'Stop broadcasting';
+  }
+};
+
+function stopBroadcast(){
+  if(txTimer){ clearTimeout(txTimer); txTimer=null; }
+  guardOverlay.classList.remove('show');
+  txToggle.textContent = 'Start broadcasting';
+}
+
+/* ============================================================
+   RECEIVER & COMPUTER VISION (v5.0)
+   ============================================================ */
+const camVideo = document.getElementById('cam');
+const overlay = document.getElementById('overlay');
+const rxToggle = document.getElementById('rxToggle');
+const rxIdle = document.getElementById('rxIdle');
+const rxSessionEl = document.getElementById('rxSession');
+const rxKnown = document.getElementById('rxKnown');
+const rxK = document.getElementById('rxK');
+const rxFrames = document.getElementById('rxFrames');
+const rxRate = document.getElementById('rxRate');
+const rxDownload = document.getElementById('rxDownload');
+const recvGrid = document.getElementById('recvgrid');
+const guidance = document.getElementById('guidance');
+const dbgCanvas = document.getElementById('dbgCanvas');
+const expSlider = document.getElementById('expSlider');
+const expVal = document.getElementById('expVal');
+const cropSlider = document.getElementById('cropSlider');
+const cropVal = document.getElementById('cropVal');
+let cropFraction = parseInt(cropSlider.value, 10) / 100;
+cropSlider.oninput = () => {
+  cropVal.textContent = cropSlider.value + '%';
+  cropFraction = parseInt(cropSlider.value, 10) / 100;
+};
+
+const dbgFps = document.getElementById('dbgFps');
+const dbgSuccessRate = document.getElementById('dbgSuccessRate');
+const dbgQrSize = document.getElementById('dbgQrSize');
+const dbgLight = document.getElementById('dbgLight');
+const dbgLag = document.getElementById('dbgLag');
+const capFocus = document.getElementById('capFocus');
+const capFocusDist = document.getElementById('capFocusDist');
+const capZoom = document.getElementById('capZoom');
+const capExposure = document.getElementById('capExposure');
+const refocusBtn = document.getElementById('refocusBtn');
+let currentTrack = null;
+
+let camStream = null;
+let scanLoopHandle = null;
+let rxSession = null;
+let rxFrameCount = 0;
+let rxAttemptCount = 0;
+let rxSuccessCount = 0;
+let rxStartTime = 0;
+
+let workers = [];
+let workerBusy = [];
+const NUM_WORKERS = navigator.hardwareConcurrency || 4;
+
+let lastFrameTime = Date.now();
+let gridResolvedFlags = [];
+let lastCropRect = null;
+let lastFocusApplyAt = 0;
+
+rxToggle.onclick = async () => {
+  if(camStream) stopCamera();
+  else await startCamera();
+};
+
+async function startCamera(){
+  rxAttemptCount = 0;
+  rxSuccessCount = 0;
+  
+  workers = [];
+  workerBusy = [];
+  for (let i = 0; i < NUM_WORKERS; i++) {
+    const w = new Worker(workerUrl);
+    w.onmessage = (e) => handleWorkerResult(e.data, i);
+    workers.push(w);
+    workerBusy.push(false);
+  }
+
+  try{
+    const constraints = {
+      video:{ facingMode:'environment', width:{ideal:1280}, height:{ideal:720}, frameRate: { ideal: 60 } }
+    };
+    
+    camStream = await navigator.mediaDevices.getUserMedia(constraints);
+    camVideo.srcObject = camStream;
+    rxIdle.style.display='none';
+    rxToggle.textContent = 'Stop camera';
+    
+    const track = camStream.getVideoTracks()[0];
+    const caps = track.getCapabilities ? track.getCapabilities() : {};
+    currentTrack = track;
+    showCapabilities(caps);
+    
+    setupZoom(track, caps);
+    setupExposure(track, caps);
+    setupRefocusButton(track, caps);
+    scanLoop();
+  } catch(err){
+    rxIdle.textContent = 'Camera error: ' + err.message;
+    rxIdle.style.display='block';
+  }
+}
+
+function setupExposure(track, caps) {
+  if (caps.exposureCompensation) {
+    expSlider.min = caps.exposureCompensation.min;
+    expSlider.max = caps.exposureCompensation.max;
+    expSlider.step = caps.exposureCompensation.step || 0.1;
+    expSlider.value = 0;
+    expSlider.oninput = () => {
+      expVal.textContent = parseFloat(expSlider.value).toFixed(1);
+      track.applyConstraints({ advanced: [{ exposureCompensation: parseFloat(expSlider.value) }] }).catch(()=>{});
+    };
+  } else {
+    expSlider.disabled = true;
+    expVal.textContent = "N/A";
+  }
+}
+
+function showCapabilities(caps) {
+  // v5.2: show exactly what the browser/device actually reports supporting,
+  // so we can tell "control does nothing" apart from "control isn't real".
+  capFocus.textContent = (caps.focusMode && caps.focusMode.length) ? caps.focusMode.join(', ') : 'not supported';
+  capFocusDist.textContent = caps.focusDistance ? (caps.focusDistance.min + ' - ' + caps.focusDistance.max) : 'not supported';
+  capZoom.textContent = caps.zoom ? (caps.zoom.min + 'x - ' + caps.zoom.max + 'x') : 'not supported';
+  capExposure.textContent = caps.exposureCompensation ? (caps.exposureCompensation.min + ' - ' + caps.exposureCompensation.max) : 'not supported';
+}
+
+let focusDistSlider = null;
+function setupRefocusButton(track, caps){
+  const hasManual = caps.focusMode && caps.focusMode.includes('manual') && caps.focusDistance;
+  const hasSingleShot = caps.focusMode && caps.focusMode.includes('single-shot');
+  const hasContinuous = caps.focusMode && caps.focusMode.includes('continuous');
+
+  if (!hasManual && !hasSingleShot && !hasContinuous) {
+    // Browser doesn't expose any focus control at all (common on OEM
+    // browsers / iOS). No point showing a button that does nothing.
+    refocusBtn.style.display = 'none';
+    return;
+  }
+
+  refocusBtn.style.display = 'block';
+  refocusBtn.onclick = async () => {
+    refocusBtn.textContent = 'Refocusing...';
+    try {
+      if (hasSingleShot) {
+        await track.applyConstraints({ advanced: [{ focusMode: 'single-shot' }] });
+      } else if (hasManual) {
+        // Nudge focusDistance briefly then hand back to continuous/manual
+        const mid = (caps.focusDistance.min + caps.focusDistance.max) / 2;
+        await track.applyConstraints({ advanced: [{ focusMode: 'manual', focusDistance: caps.focusDistance.min }] });
+        await new Promise(r => setTimeout(r, 150));
+        await track.applyConstraints({ advanced: [{ focusMode: 'manual', focusDistance: mid }] });
+      } else if (hasContinuous) {
+        await track.applyConstraints({ advanced: [{ focusMode: 'manual' }] });
+        await new Promise(r => setTimeout(r, 150));
+        await track.applyConstraints({ advanced: [{ focusMode: 'continuous' }] });
+      }
+    } catch (e) {
+      console.warn('Refocus failed', e);
+    }
+    refocusBtn.textContent = 'Refocus now';
+  };
+}
+
+function setupZoom(track, caps){
+  const zoomRow = document.getElementById('zoomRow');
+  const zoomSlider = document.getElementById('zoomSlider');
+  const zoomVal = document.getElementById('zoomVal');
+  if(caps.zoom){
+    zoomRow.style.display = 'flex';
+    zoomSlider.min = caps.zoom.min;
+    zoomSlider.max = caps.zoom.max;
+    zoomSlider.step = caps.zoom.step || 0.1;
+    zoomSlider.value = caps.zoom.min;
+    zoomVal.textContent = Number(caps.zoom.min).toFixed(1) + 'x';
+    zoomSlider.oninput = () => {
+      zoomVal.textContent = Number(zoomSlider.value).toFixed(1) + 'x';
+      track.applyConstraints({ advanced:[{ zoom: parseFloat(zoomSlider.value) }] }).catch(()=>{});
+    };
+  }
+}
+
+function stopCamera(){
+  if(scanLoopHandle) cancelAnimationFrame(scanLoopHandle);
+  scanLoopHandle = null;
+  currentTrack = null;
+  refocusBtn.style.display = 'none';
+  if(camStream){
+    camStream.getTracks().forEach(t=>t.stop());
+    camStream = null;
+  }
+  workers.forEach(w => w.terminate());
+  rxToggle.textContent = 'Start camera';
+  rxIdle.style.display='block';
+  guidance.style.display='none';
+}
+
+async function scanLoop(){
+  if(!camStream) return;
+  scanLoopHandle = requestAnimationFrame(scanLoop);
+  if(camVideo.readyState !== camVideo.HAVE_ENOUGH_DATA) return;
+
+  const now = Date.now();
+  dbgFps.textContent = Math.round(1000 / (now - lastFrameTime));
+  lastFrameTime = now;
+  rxAttemptCount++;
+  
+  let workerIdx = -1;
+  for (let i = 0; i < NUM_WORKERS; i++) {
+    if (!workerBusy[i]) { workerIdx = i; break; }
+  }
+
+  if (workerIdx !== -1) {
+    workerBusy[workerIdx] = true;
+    const vw = camVideo.videoWidth, vh = camVideo.videoHeight;
+
+    // Center-zoom: crop a centered square-ish region of the raw video
+    // frame before downscaling, so the QR code fills more of the pixels
+    // the decoder (and the AI view) actually gets to look at.
+    const cropW = Math.round(vw * cropFraction);
+    const cropH = Math.round(vh * cropFraction);
+    const cropX = Math.round((vw - cropW) / 2);
+    const cropY = Math.round((vh - cropH) / 2);
+    lastCropRect = { x: cropX, y: cropY, w: cropW, h: cropH, vw, vh };
+
+    const bitmap = await createImageBitmap(camVideo, cropX, cropY, cropW, cropH, {
+      resizeWidth: 640,
+      resizeHeight: Math.round(640 * cropH / cropW),
+      resizeQuality: 'low'
+    });
+    
+    workers[workerIdx].postMessage({
+      id: rxAttemptCount,
+      bitmap,
+      w: bitmap.width,
+      h: bitmap.height,
+      sentAt: now
+    }, [bitmap]);
+  }
+
+  dbgSuccessRate.textContent = Math.round((rxSuccessCount/rxAttemptCount)*100) + '%';
+  
+  if (rxAttemptCount > 20 && rxSuccessCount === 0) {
+    guidance.textContent = "Adjust Exposure Slider";
+    guidance.className = "yellow";
+    guidance.style.display = "block";
+  }
+}
+
+function handleWorkerResult(result, workerIdx) {
+  workerBusy[workerIdx] = false;
+  
+  // Update Visual Debugger
+  if (result.debugBitmap) {
+    const dctx = dbgCanvas.getContext('2d');
+    dbgCanvas.width = 256; dbgCanvas.height = 256;
+    dctx.drawImage(result.debugBitmap, 0, 0);
+    result.debugBitmap.close();
+  }
+
+  if (!result.data) {
+    dbgQrSize.textContent = '0%';
+    const octx = overlay.getContext('2d');
+    octx.clearRect(0, 0, overlay.width, overlay.height);
+    return;
+  }
+  
+  rxSuccessCount++;
+  dbgLag.textContent = (Date.now() - result.sentAt) + 'ms';
+  handleDecodedText(result.data);
+  
+  if (result.location) {
+    const loc = result.location;
+    const qrWidth = Math.abs(loc.topRight.x - loc.topLeft.x);
+    const sizePct = Math.round((qrWidth / 640) * 100);
+    dbgQrSize.textContent = sizePct + '%';
+    drawOverlayZXing(loc);
+  }
+}
+
+function drawOverlayZXing(loc) {
+  const octx = overlay.getContext('2d');
+  overlay.width = camVideo.clientWidth;
+  overlay.height = camVideo.clientHeight;
+  octx.clearRect(0, 0, overlay.width, overlay.height);
+
+  // Map coordinates from the (possibly cropped) 640-wide worker frame back
+  // onto the full displayed video element.
+  const cr = lastCropRect;
+  const workerW = 640;
+  const workerH = cr ? Math.round(640 * cr.h / cr.w) : 640 * camVideo.videoHeight / camVideo.videoWidth;
+  const dispScaleX = overlay.width / (cr ? cr.vw : camVideo.videoWidth);
+  const dispScaleY = overlay.height / (cr ? cr.vh : camVideo.videoHeight);
+
+  const toDisplay = p => {
+    const fracX = p.x / workerW;
+    const fracY = p.y / workerH;
+    const vidX = (cr ? cr.x : 0) + fracX * (cr ? cr.w : camVideo.videoWidth);
+    const vidY = (cr ? cr.y : 0) + fracY * (cr ? cr.h : camVideo.videoHeight);
+    return { x: vidX * dispScaleX, y: vidY * dispScaleY };
+  };
+
+  const tl = toDisplay(loc.topLeft), tr = toDisplay(loc.topRight);
+  const br = toDisplay(loc.bottomRight), bl = toDisplay(loc.bottomLeft);
+
+  octx.strokeStyle = 'var(--beam)';
+  octx.lineWidth = 4;
+  octx.beginPath();
+  octx.moveTo(tl.x, tl.y);
+  octx.lineTo(tr.x, tr.y);
+  octx.lineTo(br.x, br.y);
+  octx.lineTo(bl.x, bl.y);
+  octx.closePath();
+  octx.stroke();
+}
+
+function handleDecodedText(text) {
+  try {
+    const bytes = base64ToBytes(text);
+    const frame = unpackFrame(bytes);
+    if (!frame) return;
+    
+    if (!rxSession || rxSession.session !== frame.session) {
+      rxSession = {
+        session: frame.session,
+        n: frame.n,
+        blockSize: frame.blockSize,
+        cdf: buildDegreeCDF(Math.ceil(frame.n / frame.blockSize)),
+        decoder: newDecoderState(Math.ceil(frame.n / frame.blockSize))
+      };
+      rxStartTime = Date.now();
+      rxFrameCount = 0;
+      rxK.textContent = rxSession.decoder.blocks.length;
+      rxSessionEl.innerHTML = 'session <b>' + rxSession.session.toString(16).padStart(8,'0') + '</b>';
+      gridResolvedFlags = new Array(rxSession.decoder.blocks.length).fill(false);
+      drawGrid();
+    }
+    
+    const gained = ingestFrame(rxSession.decoder, rxSession.decoder.blocks.length, rxSession.cdf, frame.seed, frame.payload);
+    rxFrameCount++;
+    rxFrames.textContent = rxFrameCount;
+    rxKnown.textContent = rxSession.decoder.known;
+    
+    if (gained) {
+      for (let i = 0; i < rxSession.decoder.blocks.length; i++) {
+        if (rxSession.decoder.blocks[i]) gridResolvedFlags[i] = true;
+      }
+      drawGrid();
+      if (rxSession.decoder.known === rxSession.decoder.blocks.length) finalizeReception();
+    }
+    
+    const elapsed = (Date.now() - rxStartTime) / 1000;
+    if (elapsed > 0.5) {
+      const kbps = (rxSession.decoder.known * rxSession.blockSize / 1024) / elapsed;
+      rxRate.textContent = kbps.toFixed(1) + ' KB/s';
+    }
+  } catch (e) { console.error(e); }
+}
+
+function drawGrid() {
+  if (!rxSession) return;
+  const ctx = recvGrid.getContext('2d');
+  const K = rxSession.decoder.blocks.length;
+  const cols = Math.ceil(Math.sqrt(K * (recvGrid.width / recvGrid.height)));
+  const rows = Math.ceil(K / cols);
+  const cellW = recvGrid.width / cols;
+  const cellH = recvGrid.height / rows;
+  ctx.clearRect(0, 0, recvGrid.width, recvGrid.height);
+  for (let i = 0; i < K; i++) {
+    const r = Math.floor(i / cols);
+    const c = i % cols;
+    ctx.fillStyle = gridResolvedFlags[i] ? 'var(--beam)' : 'var(--line)';
+    ctx.fillRect(c * cellW + 0.5, r * cellH + 0.5, cellW - 1, cellH - 1);
+  }
+}
+
+function finalizeReception() {
+  const K = rxSession.decoder.blocks.length;
+  const full = new Uint8Array(rxSession.n);
+  for (let i = 0; i < K; i++) {
+    const start = i * rxSession.blockSize;
+    const len = Math.min(rxSession.blockSize, rxSession.n - start);
+    full.set(rxSession.decoder.blocks[i].subarray(0, len), start);
+  }
+  const dv = new DataView(full.buffer);
+  const nameLen = dv.getUint16(0);
+  const name = new TextDecoder().decode(full.subarray(2, 2 + nameLen));
+  const typeLen = dv.getUint16(2 + nameLen);
+  const type = new TextDecoder().decode(full.subarray(2 + nameLen + 2, 2 + nameLen + 2 + typeLen));
+  const content = full.subarray(2 + nameLen + 2 + typeLen);
+  const blob = new Blob([content], { type });
+  const url = URL.createObjectURL(blob);
+  rxDownload.innerHTML = `<a href="${url}" download="${name}" class="download-link">Download ${name}</a>`;
+  stopCamera();
+  guidance.textContent = "TRANSFER COMPLETE";
+  guidance.className = "green";
+  guidance.style.display = "block";
+}
+
+</script>
+</body>
+</html>
