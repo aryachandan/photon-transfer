@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1, user-scalable=no">
-<title>Photon v5.2 &mdash; Diagnostic Build</title>
+<title>Photon v5.3 &mdash; Crash-Safe Worker</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;600;700&family=IBM+Plex+Sans:wght@400;500&family=IBM+Plex+Mono:wght@400;500&display=swap" rel="stylesheet">
 <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
@@ -239,7 +239,7 @@
 <body>
 <div class="wrap">
   <header>
-    <h1>Photon<span>·</span>transfer <span class="verbadge">v5.2</span></h1>
+    <h1>Photon<span>·</span>transfer <span class="verbadge">v5.3</span></h1>
   </header>
   <div class="tagline">The Nuclear Option &middot; Max Reliability</div>
 
@@ -355,6 +355,7 @@
         <div class="debug-item">QR Size: <span id="dbgQrSize">0%</span></div>
         <div class="debug-item">Light: <span id="dbgLight">0</span></div>
         <div class="debug-item">Lag: <span id="dbgLag">0ms</span></div>
+        <div class="debug-item" style="grid-column: 1 / -1;">Last error: <span id="dbgErr">none</span></div>
       </div>
 
       <button class="action" id="rxToggle">Start camera</button>
@@ -533,29 +534,39 @@ const workerSource = `
     return imageData;
   }
 
+  // v5.3: The ENTIRE handler is now inside one try/catch. Previously the
+  // canvas/filter/sharpen setup ran *outside* any try/catch, so if any of
+  // it threw (unsupported OffscreenCanvas feature, etc.) the worker would
+  // silently die mid-frame: no postMessage ever sent, the "busy" flag for
+  // that worker stuck true forever, and the AI VIEW stayed permanently
+  // black because nothing was ever drawn to it. Now we ALWAYS reply,
+  // and we report the real error text back so it's visible on screen
+  // instead of failing invisibly.
   self.onmessage = async (e) => {
     const { id, bitmap, w, h, sentAt } = e.data;
-    const canvas = new OffscreenCanvas(w, h);
-    const ctx = canvas.getContext('2d');
-
-    // v5.1: grayscale + contrast only, NO blur (blur was destroying detail).
-    // Cropping to the center (zoom) already happened when the bitmap was
-    // created in the main thread, so we just draw it as-is here.
-    ctx.filter = 'grayscale(1) contrast(1.6)';
-    ctx.drawImage(bitmap, 0, 0);
-    let imageData = ctx.getImageData(0, 0, w, h);
-    imageData = sharpenGray(imageData, w, h, 0.8);
-    ctx.putImageData(imageData, 0, 0);
-
-    // Visual Debugging: Transfer back a HIGH-RES preview of exactly what the
-    // decoder sees (sharpened + cropped), so it's actually possible to judge focus.
-    const debugCanvas = new OffscreenCanvas(256, 256);
-    const dctx = debugCanvas.getContext('2d');
-    dctx.imageSmoothingEnabled = true;
-    dctx.drawImage(canvas, 0, 0, 256, 256);
-    const debugBitmap = debugCanvas.transferToImageBitmap();
-
+    let debugBitmap = null;
     try {
+      const canvas = new OffscreenCanvas(w, h);
+      const ctx = canvas.getContext('2d');
+      if (!ctx) throw new Error('OffscreenCanvas 2D context unavailable');
+
+      // grayscale + contrast only, NO blur (blur was destroying detail).
+      // Cropping to the center (zoom) already happened when the bitmap was
+      // created in the main thread, so we just draw it as-is here.
+      ctx.filter = 'grayscale(1) contrast(1.6)';
+      ctx.drawImage(bitmap, 0, 0);
+      let imageData = ctx.getImageData(0, 0, w, h);
+      imageData = sharpenGray(imageData, w, h, 0.8);
+      ctx.putImageData(imageData, 0, 0);
+
+      // Visual Debugging: Transfer back a HIGH-RES preview of exactly what
+      // the decoder sees (sharpened + cropped).
+      const debugCanvas = new OffscreenCanvas(256, 256);
+      const dctx = debugCanvas.getContext('2d');
+      dctx.imageSmoothingEnabled = true;
+      dctx.drawImage(canvas, 0, 0, 256, 256);
+      debugBitmap = debugCanvas.transferToImageBitmap();
+
       const results = await ZXingWASM.readBarcodes(imageData, {
         tryHarder: true,
         formats: ["QRCode"],
@@ -564,20 +575,21 @@ const workerSource = `
 
       if (results && results.length > 0) {
         const res = results[0];
-        self.postMessage({ 
-          id, 
-          data: res.text, 
+        self.postMessage({
+          id,
+          data: res.text,
           location: res.position,
           debugBitmap,
-          sentAt 
-        }, [debugBitmap]);
+          sentAt
+        }, debugBitmap ? [debugBitmap] : []);
       } else {
-        self.postMessage({ id, data: null, debugBitmap, sentAt }, [debugBitmap]);
+        self.postMessage({ id, data: null, debugBitmap, sentAt }, debugBitmap ? [debugBitmap] : []);
       }
     } catch (err) {
-      self.postMessage({ id, data: null, debugBitmap, error: err.message, sentAt }, [debugBitmap]);
+      self.postMessage({ id, data: null, debugBitmap, error: (err && err.message) ? err.message : String(err), sentAt }, debugBitmap ? [debugBitmap] : []);
+    } finally {
+      bitmap.close();
     }
-    bitmap.close();
   };
 `;
 
@@ -786,6 +798,7 @@ const dbgSuccessRate = document.getElementById('dbgSuccessRate');
 const dbgQrSize = document.getElementById('dbgQrSize');
 const dbgLight = document.getElementById('dbgLight');
 const dbgLag = document.getElementById('dbgLag');
+const dbgErr = document.getElementById('dbgErr');
 const capFocus = document.getElementById('capFocus');
 const capFocusDist = document.getElementById('capFocusDist');
 const capZoom = document.getElementById('capZoom');
@@ -818,6 +831,7 @@ rxToggle.onclick = async () => {
 async function startCamera(){
   rxAttemptCount = 0;
   rxSuccessCount = 0;
+  dbgErr.textContent = 'none';
   
   workers = [];
   workerBusy = [];
@@ -989,6 +1003,17 @@ async function scanLoop(){
       h: bitmap.height,
       sentAt: now
     }, [bitmap]);
+
+    // v5.3 safety net: if this worker never replies (e.g. it hard-crashed
+    // instead of throwing a catchable JS error), don't let it stay "busy"
+    // forever and starve the whole pipeline.
+    const stuckIdx = workerIdx;
+    setTimeout(() => {
+      if (workerBusy[stuckIdx]) {
+        workerBusy[stuckIdx] = false;
+        dbgErr.textContent = 'worker ' + stuckIdx + ' timed out (no reply)';
+      }
+    }, 2000);
   }
 
   dbgSuccessRate.textContent = Math.round((rxSuccessCount/rxAttemptCount)*100) + '%';
@@ -1009,6 +1034,10 @@ function handleWorkerResult(result, workerIdx) {
     dbgCanvas.width = 256; dbgCanvas.height = 256;
     dctx.drawImage(result.debugBitmap, 0, 0);
     result.debugBitmap.close();
+  }
+
+  if (result.error) {
+    dbgErr.textContent = result.error;
   }
 
   if (!result.data) {
